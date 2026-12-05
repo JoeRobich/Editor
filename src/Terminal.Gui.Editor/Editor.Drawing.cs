@@ -172,7 +172,9 @@ public partial class Editor
         int width,
         Attribute normal)
     {
-        Attribute attribute = virtualLine.Attribute ?? normal;
+        Attribute attribute = virtualLine.Attribute is { } custom
+            ? custom with { Background = normal.Background }
+            : normal;
         var text = virtualLine.Text;
         var textWidth = text.Sum (character => Math.Max (0, character.ToString ().GetColumns ()));
 
@@ -199,8 +201,7 @@ public partial class Editor
         Move (0, row);
         AddStr (text);
 
-        var remaining = Viewport.Width - text.Sum (
-            character => Math.Max (0, character.ToString ().GetColumns ()));
+        var remaining = Viewport.Width - text.Sum (character => Math.Max (0, character.ToString ().GetColumns ()));
 
         if (remaining > 0)
         {
