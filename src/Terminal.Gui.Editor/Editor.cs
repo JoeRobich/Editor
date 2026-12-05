@@ -40,6 +40,7 @@ public partial class Editor : View
     private readonly Dictionary<int, CellVisualLine> _defaultVisualLineCache = [];
     private readonly Dictionary<int, DrawCacheEntry> _drawVisualLineCache = [];
     private readonly VisualLineBuilder _visualLineBuilder = new ();
+    private List<VisualRow>? _visualRows;
 
     private TextAnchor? _caretAnchor;
     private TextDocument? _document;
@@ -112,6 +113,30 @@ public partial class Editor : View
         InitializeDefaultContextMenu ();
         ThemeManager.ThemeChanged += OnThemeChanged;
     }
+
+    /// <summary>
+    ///     Virtual rows rendered before their associated source lines. Virtual rows are not stored
+    ///     in the document and therefore do not affect offsets, undo, saves, or LSP positions.
+    /// </summary>
+    public IReadOnlyList<VirtualLine> VirtualLines
+    {
+        get;
+        set
+        {
+            ArgumentNullException.ThrowIfNull (value);
+
+            if (ReferenceEquals (field, value))
+            {
+                return;
+            }
+
+            field = value;
+            InvalidateVirtualRows ();
+        }
+    } = [];
+
+    /// <summary>Raised when a virtual row is activated with the mouse.</summary>
+    public event EventHandler<VirtualLineActivatedEventArgs>? VirtualLineActivated;
 
     /// <summary>
     ///     Gets or sets the document text. This hides <see cref="View.Text" /> (non-virtual since
@@ -213,6 +238,7 @@ public partial class Editor : View
             _additionalCarets.Clear ();
             ClearVisualLineCaches ();
             _cachedVisibleLineNumbers = null;
+            _visualRows = null;
             _maxWidthDirty = true;
 
             InstallHighlighter ();
@@ -426,6 +452,7 @@ public partial class Editor : View
             ClearVisualLineCaches ();
             _cachedVisibleLineNumbers = null;
             _wrapMap = null;
+            _visualRows = null;
             _maxWidthDirty = true;
             _virtualCaretColumn = GetCaretColumn ();
             UpdateContentSize ();
@@ -508,6 +535,7 @@ public partial class Editor : View
         ClearVisualLineCaches ();
         _cachedVisibleLineNumbers = null;
         _wrapMap = null;
+        _visualRows = null;
         _maxWidthDirty = true;
         RefreshFoldingState ();
         MoveCaretOutOfFold ();
@@ -729,6 +757,7 @@ public partial class Editor : View
         _cachedVisibleLineNumbers = null;
         _searchHitRenderer?.Invalidate ();
         _wrapMap = null;
+        _visualRows = null;
         UpdateMaxWidthIncremental (e);
         UpdateContentSize ();
         UpdateGutterWidth ();
@@ -785,8 +814,8 @@ public partial class Editor : View
         {
             // In word-wrap mode, the content height is the total number of visual rows
             // (each wrapped segment counts as one row). No horizontal scrolling needed.
-            List<WrapMapEntry> map = GetWrapMap ();
-            SetContentSize (new Size (Viewport.Width, Math.Max (1, map.Count)));
+            List<VisualRow> rows = GetVisualRows ();
+            SetContentSize (new Size (Viewport.Width, Math.Max (1, rows.Count)));
 
             return;
         }
@@ -797,9 +826,13 @@ public partial class Editor : View
         }
 
         // +1 column lets the caret sit just past the end-of-line.
-        var hiddenLineCount = HasFoldedSections () ? FoldingManager!.GetHiddenLineCount () : 0;
-        var visibleLineCount = _document.LineCount - hiddenLineCount;
-        SetContentSize (new Size (_maxVisualWidth + 1, Math.Max (1, visibleLineCount)));
+        var virtualWidth = VirtualLines
+            .Select (line => line.Text.GetColumns ())
+            .DefaultIfEmpty ()
+            .Max ();
+        SetContentSize (new Size (
+            Math.Max (_maxVisualWidth + 1, virtualWidth + 1),
+            Math.Max (1, GetVisualRows ().Count)));
     }
 
     /// <summary>
@@ -1255,16 +1288,16 @@ public partial class Editor : View
             return 0;
         }
 
-        if (!HasFoldedSections ())
+        List<VisualRow> rows = GetVisualRows ();
+        var idx = rows.FindIndex (row =>
+            !row.IsVirtual && row.LineNumber == line.LineNumber);
+
+        if (idx >= 0)
         {
-            return line.LineNumber - 1;
+            return idx;
         }
 
-        var docLineNumber = line.LineNumber;
-        List<int> visible = GetVisibleLineNumbers ();
-        var idx = visible.IndexOf (docLineNumber);
-
-        return idx >= 0 ? idx : GetCaretLineIndex ();
+        return GetCaretLineIndex ();
     }
 
     private bool HasFoldedSections ()
@@ -1337,8 +1370,17 @@ public partial class Editor : View
             return;
         }
 
-        var targetLine = Math.Clamp (GetCaretLineIndex () + delta, 0, _document!.LineCount - 1);
-        DocumentLine line = _document!.GetLineByNumber (targetLine + 1);
+        List<VisualRow> rows = GetVisualRows ();
+        var currentIndex = GetCaretVisibleLineIndex ();
+        var targetIndex = Math.Clamp (currentIndex + delta, 0, rows.Count - 1);
+        targetIndex = FindNextSourceRowIndex (rows, targetIndex, delta < 0 ? -1 : 1);
+
+        if (targetIndex < 0)
+        {
+            return;
+        }
+
+        DocumentLine line = _document!.GetLineByNumber (rows[targetIndex].LineNumber);
         var targetCol = GetOrBuildDefaultVisualLine (line).GetRelativeOffset (_virtualCaretColumn);
 
         // resetVirtualColumn: false keeps the sticky column intact across vertical moves.
@@ -1351,16 +1393,17 @@ public partial class Editor : View
     /// </summary>
     private void MoveCaretVerticallyFolded (int delta)
     {
-        List<int> visibleLines = GetVisibleLineNumbers ();
+        List<VisualRow> rows = GetVisualRows ();
         var currentIndex = GetCaretVisibleLineIndex ();
-        var targetIndex = Math.Clamp (currentIndex + delta, 0, visibleLines.Count - 1);
+        var targetIndex = Math.Clamp (currentIndex + delta, 0, rows.Count - 1);
+        targetIndex = FindNextSourceRowIndex (rows, targetIndex, delta < 0 ? -1 : 1);
 
-        if (targetIndex == currentIndex)
+        if (targetIndex < 0 || targetIndex == currentIndex)
         {
             return;
         }
 
-        var targetLineNumber = visibleLines[targetIndex];
+        var targetLineNumber = rows[targetIndex].LineNumber;
         DocumentLine line = _document!.GetLineByNumber (targetLineNumber);
         var targetCol = GetOrBuildDefaultVisualLine (line).GetRelativeOffset (_virtualCaretColumn);
 
@@ -1369,16 +1412,17 @@ public partial class Editor : View
 
     private void MoveCaretVerticallyWrapped (int delta)
     {
-        List<WrapMapEntry> map = GetWrapMap ();
+        List<VisualRow> rows = GetVisualRows ();
         var currentRow = GetCaretWrapRow ();
-        var targetRow = Math.Clamp (currentRow + delta, 0, map.Count - 1);
+        var targetRow = Math.Clamp (currentRow + delta, 0, rows.Count - 1);
+        targetRow = FindNextSourceRowIndex (rows, targetRow, delta < 0 ? -1 : 1);
 
-        if (targetRow == currentRow)
+        if (targetRow < 0 || targetRow == currentRow)
         {
             return;
         }
 
-        WrapMapEntry entry = map[targetRow];
+        VisualRow entry = rows[targetRow];
         DocumentLine line = _document!.GetLineByNumber (entry.LineNumber);
         var text = _document.GetText (line);
         IReadOnlyList<WrapSegment> segments =
@@ -1410,15 +1454,22 @@ public partial class Editor : View
 
         if (WordWrap)
         {
-            List<WrapMapEntry> map = GetWrapMap ();
+            List<VisualRow> rows = GetVisualRows ();
             var targetRow = GetWrapRowForOffset (startOffset) + delta;
 
-            if (targetRow < 0 || targetRow >= map.Count)
+            if (targetRow < 0 || targetRow >= rows.Count)
             {
                 return false;
             }
 
-            WrapMapEntry entry = map[targetRow];
+            targetRow = FindNextSourceRowIndex (rows, targetRow, delta < 0 ? -1 : 1);
+
+            if (targetRow < 0)
+            {
+                return false;
+            }
+
+            VisualRow entry = rows[targetRow];
             DocumentLine wrapLine = _document.GetLineByNumber (entry.LineNumber);
             var wrapText = _document.GetText (wrapLine);
             IReadOnlyList<WrapSegment> wrapSegments =
@@ -1431,41 +1482,42 @@ public partial class Editor : View
             return true;
         }
 
-        if (HasFoldedSections ())
-        {
-            List<int> visibleLines = GetVisibleLineNumbers ();
-            var currentLineNumber = _document.GetLineByOffset (startOffset).LineNumber;
-            var currentIndex = visibleLines.IndexOf (currentLineNumber);
+        List<VisualRow> visualRows = GetVisualRows ();
+        var currentLineNumber = _document.GetLineByOffset (startOffset).LineNumber;
+        var currentIndex = visualRows.FindIndex (
+            row => !row.IsVirtual && row.LineNumber == currentLineNumber);
 
-            if (currentIndex < 0)
-            {
-                return false;
-            }
-
-            var targetIndex = currentIndex + delta;
-
-            if (targetIndex < 0 || targetIndex >= visibleLines.Count)
-            {
-                return false;
-            }
-
-            DocumentLine line = _document.GetLineByNumber (visibleLines[targetIndex]);
-            targetOffset = line.Offset + GetOrBuildDefaultVisualLine (line).GetRelativeOffset (targetVisualColumn);
-
-            return true;
-        }
-
-        var targetLineIndex = _document.GetLineByOffset (startOffset).LineNumber - 1 + delta;
-
-        if (targetLineIndex < 0 || targetLineIndex > _document.LineCount - 1)
+        if (currentIndex < 0)
         {
             return false;
         }
 
-        DocumentLine line2 = _document.GetLineByNumber (targetLineIndex + 1);
-        targetOffset = line2.Offset + GetOrBuildDefaultVisualLine (line2).GetRelativeOffset (targetVisualColumn);
+        var targetIndex = FindNextSourceRowIndex (
+            visualRows, currentIndex + delta, delta < 0 ? -1 : 1);
+
+        if (targetIndex < 0)
+        {
+            return false;
+        }
+
+        DocumentLine targetLine = _document.GetLineByNumber (visualRows[targetIndex].LineNumber);
+        targetOffset = targetLine.Offset
+                       + GetOrBuildDefaultVisualLine (targetLine).GetRelativeOffset (targetVisualColumn);
 
         return true;
+    }
+
+    private int FindNextSourceRowIndex (IReadOnlyList<VisualRow> rows, int start, int direction)
+    {
+        for (var index = start; index >= 0 && index < rows.Count; index += direction)
+        {
+            if (!rows[index].IsVirtual)
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Returns the visual row in the wrap map for the current caret position.</summary>
@@ -1503,12 +1555,13 @@ public partial class Editor : View
             break;
         }
 
-        // Find matching row in the wrap map.
-        List<WrapMapEntry> map = GetWrapMap ();
+        List<VisualRow> rows = GetVisualRows ();
 
-        for (var row = 0; row < map.Count; row++)
+        for (var row = 0; row < rows.Count; row++)
         {
-            if (map[row].LineNumber == line.LineNumber && map[row].SegmentIndex == segIndex)
+            if (!rows[row].IsVirtual
+                && rows[row].LineNumber == line.LineNumber
+                && rows[row].SegmentIndex == segIndex)
             {
                 return row;
             }
@@ -1747,6 +1800,7 @@ public partial class Editor : View
 
         _wrapMap = [];
         _wrapMapColumn = wrapColumn;
+        _visualRows = null;
 
         if (_document is null)
         {

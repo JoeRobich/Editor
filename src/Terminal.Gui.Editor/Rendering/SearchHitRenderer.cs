@@ -102,20 +102,17 @@ public sealed class SearchHitRenderer : IBackgroundRenderer
     private ISearchResult[] GetHits (Editor editor, ISearchStrategy strategy, TextDocument document)
     {
         // Determine the viewport document range from the editor's visible lines.
-        List<int> visibleLines = editor.GetVisibleLineNumbers ();
         Rectangle viewport = editor.Viewport;
-        var firstVisibleIndex = viewport.Y;
-        var lastVisibleIndex = viewport.Y + viewport.Height - 1;
+        IReadOnlyList<int> visibleLines = editor.GetVisibleSourceLineNumbers (
+            viewport.Y, viewport.Y + viewport.Height - 1);
 
-        if (firstVisibleIndex < 0 || firstVisibleIndex >= visibleLines.Count)
+        if (visibleLines.Count == 0)
         {
             return [];
         }
 
-        lastVisibleIndex = Math.Min (lastVisibleIndex, visibleLines.Count - 1);
-
-        var vpStartOffset = document.GetLineByNumber (visibleLines[firstVisibleIndex]).Offset;
-        var vpEndOffset = document.GetLineByNumber (visibleLines[lastVisibleIndex]).EndOffset;
+        var vpStartOffset = document.GetLineByNumber (visibleLines[0]).Offset;
+        var vpEndOffset = document.GetLineByNumber (visibleLines[^1]).EndOffset;
 
         ITextSourceVersion currentVersion = document.Version;
 

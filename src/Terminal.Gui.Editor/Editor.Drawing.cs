@@ -5,6 +5,7 @@ using Terminal.Gui.Editor.Document;
 using Terminal.Gui.Editor.Document.Folding;
 using Terminal.Gui.Editor.Highlighting;
 using Terminal.Gui.Editor.Rendering;
+using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
 using Attribute = Terminal.Gui.Drawing.Attribute;
 
@@ -80,46 +81,61 @@ public partial class Editor
             return;
         }
 
-        // Build a mapping from viewport row → document line number (1-based),
-        // skipping lines hidden by collapsed folds.
-        List<int> visibleLineNumbers = GetVisibleLineNumbers ();
+        List<VisualRow> rows = GetVisualRows ();
 
         for (var row = 0; row < viewport.Height; row++)
         {
             var visibleIndex = viewport.Y + row;
 
-            if (visibleIndex < 0 || visibleIndex >= visibleLineNumbers.Count)
+            if (visibleIndex < 0 || visibleIndex >= rows.Count)
             {
                 break;
             }
 
-            var lineNumber = visibleLineNumbers[visibleIndex];
-            DocumentLine line = _document!.GetLineByNumber (lineNumber);
+            VisualRow visualRow = rows[visibleIndex];
 
-            DrawVisualLine (row, line, visibleStart, visibleEnd, null, normal, selected, selStart, selEnd);
+            if (visualRow.VirtualLine is { } virtualLine)
+            {
+                DrawVirtualLine (row, virtualLine, visibleStart, visibleEnd, viewport.Width, normal);
+            }
+            else
+            {
+                DocumentLine line = _document!.GetLineByNumber (visualRow.LineNumber);
+                DrawVisualLine (
+                    row, line, visibleStart, visibleEnd, null, normal, selected, selStart, selEnd);
+            }
         }
     }
 
     private void DrawWrappedLines (Rectangle viewport, Attribute normal, Attribute selected, int selStart, int selEnd)
     {
-        List<WrapMapEntry> map = GetWrapMap ();
+        List<VisualRow> rows = GetVisualRows ();
         var wrapColumn = GetWrapColumn ();
 
         for (var row = 0; row < viewport.Height; row++)
         {
             var visibleIndex = viewport.Y + row;
 
-            if (visibleIndex < 0 || visibleIndex >= map.Count)
+            if (visibleIndex < 0 || visibleIndex >= rows.Count)
             {
                 break;
             }
 
-            WrapMapEntry entry = map[visibleIndex];
-            DocumentLine line = _document!.GetLineByNumber (entry.LineNumber);
+            VisualRow visualRow = rows[visibleIndex];
+
+            if (visualRow.VirtualLine is { } virtualLine)
+            {
+                DrawVirtualLine (row, virtualLine, viewport.X, viewport.X + viewport.Width,
+                    viewport.Width, normal);
+
+                continue;
+            }
+
+            DocumentLine line = _document!.GetLineByNumber (visualRow.LineNumber);
             var text = _document.GetText (line);
             IReadOnlyList<WrapSegment> segments =
                 WordWrapStrategy.ComputeSegments (text, wrapColumn, IndentationSize);
-            WrapSegment seg = segments[entry.SegmentIndex];
+            WrapSegment seg = segments[visualRow.SegmentIndex];
 
             var segText = text.Substring (seg.StartOffset, seg.Length);
 
@@ -145,6 +161,50 @@ public partial class Editor
             {
                 renderer.Draw (this, visualLine, row, viewport);
             }
+        }
+    }
+
+    private void DrawVirtualLine (
+        int row,
+        VirtualLine virtualLine,
+        int visibleStart,
+        int visibleEnd,
+        int width,
+        Attribute normal)
+    {
+        Attribute attribute = virtualLine.Attribute ?? normal;
+        var text = virtualLine.Text;
+        var textWidth = text.Sum (character => Math.Max (0, character.ToString ().GetColumns ()));
+
+        if (visibleStart > 0 && textWidth > visibleStart)
+        {
+            var start = 0;
+            var columns = 0;
+
+            while (start < text.Length && columns < visibleStart)
+            {
+                columns += Math.Max (0, text[start].ToString ().GetColumns ());
+                start++;
+            }
+
+            text = text[start..];
+        }
+        else if (visibleStart > 0)
+        {
+            text = string.Empty;
+        }
+
+        text = string.Concat (text.Take (Math.Max (0, visibleEnd - visibleStart)));
+        SetAttribute (attribute);
+        Move (0, row);
+        AddStr (text);
+
+        var remaining = Viewport.Width - text.Sum (
+            character => Math.Max (0, character.ToString ().GetColumns ()));
+
+        if (remaining > 0)
+        {
+            AddStr (new string (' ', remaining));
         }
     }
 
@@ -397,6 +457,82 @@ public partial class Editor
         _cachedVisibleLineNumbers = result;
 
         return result;
+    }
+
+    internal List<VisualRow> GetVisualRows ()
+    {
+        if (WordWrap)
+        {
+            // Rebuild the wrap map first when the column changed. GetWrapMap invalidates
+            // the composed visual rows before returning the new source segments.
+            _ = GetWrapMap ();
+        }
+
+        if (_visualRows is not null)
+        {
+            return _visualRows;
+        }
+
+        List<VisualRow> rows = [];
+        List<VirtualLine> virtualLines = VirtualLines
+            .Where (line => line.LineNumber >= 1 && line.LineNumber <= (_document?.LineCount ?? 0))
+            .OrderBy (line => line.LineNumber)
+            .ToList ();
+
+        if (WordWrap)
+        {
+            foreach (WrapMapEntry entry in GetWrapMap ())
+            {
+                if (entry.SegmentIndex == 0)
+                {
+                    rows.AddRange (
+                        virtualLines.Where (line => line.LineNumber == entry.LineNumber)
+                            .Select (line => new VisualRow (entry.LineNumber, 0, line)));
+                }
+
+                rows.Add (new VisualRow (entry.LineNumber, entry.SegmentIndex, null));
+            }
+        }
+        else
+        {
+            foreach (var lineNumber in GetVisibleLineNumbers ())
+            {
+                rows.AddRange (
+                    virtualLines.Where (line => line.LineNumber == lineNumber)
+                        .Select (line => new VisualRow (lineNumber, 0, line)));
+                rows.Add (new VisualRow (lineNumber, 0, null));
+            }
+        }
+
+        _visualRows = rows;
+
+        return rows;
+    }
+
+    internal VirtualLine? GetVirtualLineAtViewRow (int row)
+    {
+        List<VisualRow> rows = GetVisualRows ();
+        var index = Viewport.Y + row;
+
+        return index >= 0 && index < rows.Count ? rows[index].VirtualLine : null;
+    }
+
+    internal IReadOnlyList<int> GetVisibleSourceLineNumbers (int startVisualRow, int endVisualRow)
+    {
+        return GetVisualRows ()
+            .Skip (Math.Max (0, startVisualRow))
+            .Take (Math.Max (0, endVisualRow - startVisualRow + 1))
+            .Where (row => !row.IsVirtual)
+            .Select (row => row.LineNumber)
+            .Distinct ()
+            .ToArray ();
+    }
+
+    internal void InvalidateVirtualRows ()
+    {
+        _visualRows = null;
+        UpdateContentSize ();
+        SetNeedsDraw ();
     }
 
     /// <summary>

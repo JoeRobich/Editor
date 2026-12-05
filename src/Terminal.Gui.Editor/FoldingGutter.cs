@@ -75,15 +75,11 @@ internal sealed class FoldingGutter : View
             return true;
         }
 
-        List<int> visibleLines = _editor.GetVisibleLineNumbers ();
-        var firstVisibleIndex = _editor.Viewport.Y;
         var visibleHeight = _editor.Viewport.Height;
 
         for (var row = 0; row < viewport.Height; row++)
         {
-            var visibleIndex = firstVisibleIndex + row;
-
-            if (row >= visibleHeight || visibleIndex < 0 || visibleIndex >= visibleLines.Count)
+            if (_editor.GetVirtualLineAtViewRow (row) is not null)
             {
                 Move (0, row);
                 AddStr ("  ");
@@ -91,7 +87,17 @@ internal sealed class FoldingGutter : View
                 continue;
             }
 
-            var lineNumber = visibleLines[visibleIndex];
+            if (row >= visibleHeight
+                || _editor.Viewport.Y + row < 0
+                || _editor.Viewport.Y + row >= _editor.GetTotalVisualRows ())
+            {
+                Move (0, row);
+                AddStr ("  ");
+
+                continue;
+            }
+
+            var lineNumber = _editor.ViewRowToLineNumber (row);
             FoldingSection? fold = fm.GetFoldingAtLine (lineNumber);
             string indicator;
 

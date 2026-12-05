@@ -72,6 +72,9 @@ No feature work is left. The remaining beta gate is external coordination, decis
 
 **Open follow-ups (post-beta candidates, not beta blockers):**
 
+- **Virtual lines** — QuickCS fork branch `quickcs/virtual-lines`: document-external
+  annotation rows for CodeLens and Git conflict resolution without mutating document/LSP
+  offsets. See [`virtual-lines/spec.md`](virtual-lines/spec.md).
 - **Multi-select PR** — `Alt+Drag` producing a *selection per row* (column/box select), not just carets; render additional-caret selections. The natural successor to vertical-multi-caret. Tracked by issue #139 and open PR #142. Per commit `494261d`, this PR **must** restore multi-caret `Tab`/`Shift+Tab` selection-preservation parity with the single-caret `IndentSelectedLines` path.
 - Open bugs/PRs awaiting review: #144/#143 (Editor cursor-style preservation on `UpdateCursor`), #141/#140 (swallowed Tab after raw ANSI Shift+Tab in ted).
 - **TextView parity gaps** — `Editor` will functionally replace `Terminal.Gui.TextView` (not API/UI-compatible). Survey + per-gap dispositions in [`textview-parity-gap/spec.md`](textview-parity-gap/spec.md); all seven gaps filed as issues #145–#151: autocomplete (#145), overwrite mode (#146), single-line/input mode (#147, decided — DEC-008), kill-ring (#148), context menu (#149), large-file streaming (#150), `IDesignable` (#151). All post-beta.

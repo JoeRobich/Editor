@@ -1,8 +1,10 @@
 // Claude - claude-opus-4-7
 
+using Point = System.Drawing.Point;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Editor.Highlighting;
 using Terminal.Gui.Editor.IntegrationTests.Testing;
+using Terminal.Gui.Editor.Rendering;
 using Terminal.Gui.Input;
 using Terminal.Gui.Testing;
 using Xunit;
@@ -49,6 +51,34 @@ public class EditorSnapshotTests
         Assert.Equal (1, fx.Top.Editor.Viewport.Height);
 
         AnsiSnapshot.Verify (fx.Driver, nameof (SingleLine_Renders_Newlines_As_Glyphs));
+    }
+
+    [Fact]
+    public async Task Virtual_Lines_Render_Without_Changing_Document ()
+    {
+        await using AppFixture<EditorTestHost> fx = new (
+            () => new EditorTestHost ("one\ntwo\nthree"), 16, 6);
+        VirtualLine? activated = null;
+        fx.Top.Editor.VirtualLines =
+        [
+            new VirtualLine
+            {
+                LineNumber = 2,
+                Text = "2 references",
+                Tag = "references"
+            }
+        ];
+        fx.Top.Editor.VirtualLineActivated += (_, args) => activated = args.Line;
+        fx.Top.Editor.SetFocus ();
+        fx.Top.Editor.CaretOffset = 4;
+
+        Inject.Click (fx, new Point (3, 1));
+        fx.Render ();
+
+        Assert.Equal ("one\ntwo\nthree", fx.Top.Editor.Document!.Text);
+        Assert.Equal (4, fx.Top.Editor.CaretOffset);
+        Assert.Equal ("references", activated?.Tag);
+        AnsiSnapshot.Verify (fx.Driver, nameof (Virtual_Lines_Render_Without_Changing_Document));
     }
 
     [Fact]

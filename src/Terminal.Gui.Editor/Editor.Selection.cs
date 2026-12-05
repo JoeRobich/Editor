@@ -1,4 +1,5 @@
 using Terminal.Gui.Editor.Document;
+using Terminal.Gui.Editor.Rendering;
 using Terminal.Gui.Input;
 
 namespace Terminal.Gui.Editor;
@@ -363,26 +364,28 @@ public partial class Editor
 
         if (WordWrap)
         {
-            List<WrapMapEntry> map = GetWrapMap ();
+            List<VisualRow> wrapRows = GetVisualRows ();
             var visibleIndex = Viewport.Y + row;
 
-            if (visibleIndex < 0 || map.Count == 0)
+            if (visibleIndex < 0 || wrapRows.Count == 0)
             {
                 return 1;
             }
 
-            return visibleIndex >= map.Count ? map[^1].LineNumber : map[visibleIndex].LineNumber;
+            return visibleIndex >= wrapRows.Count
+                ? wrapRows[^1].LineNumber
+                : wrapRows[visibleIndex].LineNumber;
         }
 
-        List<int> visibleLines = GetVisibleLineNumbers ();
+        List<VisualRow> rows = GetVisualRows ();
         var idx = Viewport.Y + row;
 
-        if (idx < 0 || visibleLines.Count == 0)
+        if (idx < 0 || rows.Count == 0)
         {
             return 1;
         }
 
-        return idx >= visibleLines.Count ? visibleLines[^1] : visibleLines[idx];
+        return idx >= rows.Count ? rows[^1].LineNumber : rows[idx].LineNumber;
     }
 
     /// <summary>
@@ -397,15 +400,15 @@ public partial class Editor
             return true;
         }
 
-        List<WrapMapEntry> map = GetWrapMap ();
+        List<VisualRow> rows = GetVisualRows ();
         var visibleIndex = Viewport.Y + row;
 
-        if (visibleIndex < 0 || visibleIndex >= map.Count || map.Count == 0)
+        if (visibleIndex < 0 || visibleIndex >= rows.Count || rows.Count == 0)
         {
             return true;
         }
 
-        return map[visibleIndex].SegmentIndex == 0;
+        return !rows[visibleIndex].IsVirtual && rows[visibleIndex].SegmentIndex == 0;
     }
 
     /// <summary>
@@ -420,7 +423,7 @@ public partial class Editor
             return 0;
         }
 
-        return WordWrap ? GetWrapMap ().Count : GetVisibleLineNumbers ().Count;
+        return GetVisualRows ().Count;
     }
 
     /// <summary>

@@ -57,6 +57,13 @@ internal sealed class LineNumberGutter : View
 
             Move (0, row);
 
+            if (_editor.GetVirtualLineAtViewRow (row) is not null)
+            {
+                AddStr (blank);
+
+                continue;
+            }
+
             // Use segment metadata to detect continuation rows — prevLineNumber comparison
             // fails when the viewport is scrolled so that row 0 is already a continuation.
             if (_editor.IsViewRowFirstWrapSegment (row))

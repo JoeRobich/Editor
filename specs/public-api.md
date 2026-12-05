@@ -58,6 +58,8 @@ public class Editor : View
     public IList<IVisualLineTransformer> LineTransformers { get; }  // exists (codex merge)
     public IList<IBackgroundRenderer> BackgroundRenderers { get; }  // exists (codex merge)
     public IList<IOverlayRenderer> OverlayRenderers { get; }       // multi-caret (drawn after elements)
+    public IReadOnlyList<VirtualLine> VirtualLines { get; set; }   // virtual-lines
+    public event EventHandler<VirtualLineActivatedEventArgs>? VirtualLineActivated; // virtual-lines
 
     // --- Syntax highlighting (syntax-colorizer ✅) ---
     public IHighlightingDefinition? HighlightingDefinition { get; set; } // exists (syntax-colorizer)
@@ -101,6 +103,14 @@ public abstract class CellVisualLineElement
 public sealed class TextRunElement : CellVisualLineElement { }
 public sealed class TabElement : CellVisualLineElement { }
 public sealed class FoldingMarkerElement : CellVisualLineElement { }
+
+public sealed record VirtualLine
+{
+    public required int LineNumber { get; init; }
+    public required string Text { get; init; }
+    public object? Tag { get; init; }
+    public Drawing.Attribute? Attribute { get; init; }
+}
 
 public interface IVisualLineTransformer
 {

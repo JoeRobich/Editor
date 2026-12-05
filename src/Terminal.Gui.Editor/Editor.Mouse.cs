@@ -33,6 +33,22 @@ public partial class Editor
             return false;
         }
 
+        VirtualLine? virtualLine = GetVirtualLineAtViewRow (pos.Y);
+
+        if (virtualLine is not null
+            && (mouse.Flags.HasFlag (MouseFlags.LeftButtonPressed)
+                || mouse.Flags.HasFlag (MouseFlags.LeftButtonReleased)
+                || mouse.IsSingleClicked))
+        {
+            if (mouse.IsSingleClicked)
+            {
+                VirtualLineActivated?.Invoke (
+                    this, new VirtualLineActivatedEventArgs (virtualLine));
+            }
+
+            return true;
+        }
+
         // Right-click → show built-in context menu at the click position.
         // When ContextMenu is null the click is left unhandled so it can bubble.
         if (mouse.Flags.HasFlag (MouseFlags.RightButtonClicked))
@@ -175,10 +191,9 @@ public partial class Editor
             return MousePositionToOffsetFlat (col);
         }
 
-        // Map viewport row to document line via visible-line list (respects folding).
-        List<int> visibleLines = GetVisibleLineNumbers ();
-        var visibleIndex = Math.Clamp (Viewport.Y + viewPos.Y, 0, visibleLines.Count - 1);
-        var lineNumber = visibleLines[visibleIndex];
+        List<VisualRow> rows = GetVisualRows ();
+        var visibleIndex = Math.Clamp (Viewport.Y + viewPos.Y, 0, rows.Count - 1);
+        var lineNumber = rows[visibleIndex].LineNumber;
         DocumentLine line = _document.GetLineByNumber (lineNumber);
         var colInLine = GetOrBuildDefaultVisualLine (line).GetRelativeOffset (col);
 
@@ -229,20 +244,20 @@ public partial class Editor
     /// </summary>
     private int MousePositionToOffsetWrapped (Point viewPos, int col)
     {
-        List<WrapMapEntry> map = GetWrapMap ();
+        List<VisualRow> rows = GetVisualRows ();
 
-        if (map.Count == 0)
+        if (rows.Count == 0)
         {
             return 0;
         }
 
-        var visibleIndex = Math.Clamp (Viewport.Y + viewPos.Y, 0, map.Count - 1);
-        WrapMapEntry entry = map[visibleIndex];
-        DocumentLine line = _document!.GetLineByNumber (entry.LineNumber);
+        var visibleIndex = Math.Clamp (Viewport.Y + viewPos.Y, 0, rows.Count - 1);
+        VisualRow row = rows[visibleIndex];
+        DocumentLine line = _document!.GetLineByNumber (row.LineNumber);
         var text = _document.GetText (line);
         IReadOnlyList<WrapSegment> segments =
             WordWrapStrategy.ComputeSegments (text, GetWrapColumn (), IndentationSize);
-        WrapSegment seg = segments[entry.SegmentIndex];
+        WrapSegment seg = segments[Math.Min (row.SegmentIndex, segments.Count - 1)];
         var segText = text.Substring (seg.StartOffset, seg.Length);
 
         // Build a visual line for just this segment so GetRelativeOffset works on segment-local columns.
