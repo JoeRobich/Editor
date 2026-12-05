@@ -1,6 +1,5 @@
 // Claude - claude-opus-4-7
 
-using Point = System.Drawing.Point;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Editor.Highlighting;
 using Terminal.Gui.Editor.IntegrationTests.Testing;
@@ -8,6 +7,7 @@ using Terminal.Gui.Editor.Rendering;
 using Terminal.Gui.Input;
 using Terminal.Gui.Testing;
 using Xunit;
+using Point = System.Drawing.Point;
 using Attribute = Terminal.Gui.Drawing.Attribute;
 
 namespace Terminal.Gui.Editor.IntegrationTests;
@@ -79,6 +79,19 @@ public class EditorSnapshotTests
         Assert.Equal (4, fx.Top.Editor.CaretOffset);
         Assert.Equal ("references", activated?.Tag);
         AnsiSnapshot.Verify (fx.Driver, nameof (Virtual_Lines_Render_Without_Changing_Document));
+    }
+
+    [Fact]
+    public async Task Multi_Grapheme_Text_Run_Draws_One_Cluster_Per_Cell ()
+    {
+        await using AppFixture<EditorTestHost> fx = new (
+            () => new EditorTestHost ("a\u0301bc"), 8, 3);
+
+        fx.Top.Editor.SetFocus ();
+        fx.Render ();
+
+        Assert.Equal ("a\u0301bc", fx.Top.Editor.Document!.Text);
+        AnsiSnapshot.Verify (fx.Driver, nameof (Multi_Grapheme_Text_Run_Draws_One_Cluster_Per_Cell));
     }
 
     [Fact]

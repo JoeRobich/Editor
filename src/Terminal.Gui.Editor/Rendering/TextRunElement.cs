@@ -27,10 +27,21 @@ public sealed class TextRunElement (
 
         host.SetAttribute (Attribute);
 
+        var drawColumn = VisualColumn;
+        var documentColumn = 0;
+        foreach (var grapheme in GraphemeHelper.GetGraphemes (Text))
+        {
+            var width = Math.Max (0, grapheme.GetColumns ());
+            if (drawColumn >= visibleStart && drawColumn < visibleEnd)
+            {
+                host.AddStr (x + drawColumn - visibleStart, y, grapheme);
+            }
+            drawColumn += width;
+            documentColumn += grapheme.Length;
+        }
+
         if (VisualColumn >= visibleStart && VisualEndColumn <= visibleEnd)
         {
-            host.AddStr (x + VisualColumn - visibleStart, y, Text);
-
             return;
         }
 
@@ -42,8 +53,8 @@ public sealed class TextRunElement (
             return;
         }
 
-        var drawColumn = Math.Max (VisualColumn, visibleStart);
-        Point screen = host.ViewportToScreen (new Point (x + drawColumn - visibleStart, y));
+        var clippedColumn = Math.Max (VisualColumn, visibleStart);
+        Point screen = host.ViewportToScreen (new Point (x + clippedColumn - visibleStart, y));
 
         if (screen.Y < 0 || screen.Y >= contents.GetLength (0)
                          || screen.X < 0 || screen.X >= contents.GetLength (1))
@@ -54,7 +65,7 @@ public sealed class TextRunElement (
         contents[screen.Y, screen.X] = new Cell
         {
             Attribute = Attribute,
-            Grapheme = Text,
+            Grapheme = GraphemeHelper.GetGraphemes (Text).FirstOrDefault () ?? "",
             IsDirty = true
         };
     }
